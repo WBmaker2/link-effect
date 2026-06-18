@@ -834,6 +834,14 @@
       color: #b91c1c;
     }
 
+    .teacher-storage-note {
+      margin: 0.2rem 0 0.8rem;
+      color: #3f5873;
+      font-size: 0.84rem;
+      line-height: 1.45;
+      font-weight: 700;
+    }
+
     .pair-chip-panel {
       display: none;
       margin-top: 4px;
@@ -852,10 +860,11 @@
       color: #174f90;
       min-height: 28px;
       padding: 6px 12px;
-      font-size: 0.88rem;
+      font-size: 0.82rem;
       font-weight: 1000;
       letter-spacing: 0;
       line-height: 1;
+      white-space: nowrap;
       box-shadow: 0 8px 14px rgba(35, 136, 219, 0.1);
     }
 
@@ -1265,6 +1274,10 @@
         width: 100%;
       }
 
+      .pair-chip {
+        font-size: 0.78rem;
+      }
+
       .design-options {
         width: 100%;
         justify-content: flex-start;
@@ -1463,11 +1476,17 @@
             <ul id="teacherSetList" class="teacher-set-list"></ul>
 
             <h3>세트 내보내기</h3>
+            <p class="teacher-storage-note">
+              교사용 세트는 이 브라우저/기기에만 localStorage로 저장돼요. 다른 기기에서 쓰거나 분실 방지를 위해 JSON 내보내기 후 백업해 주세요.
+            </p>
             <label>
               JSON
               <textarea id="exportCustomSetsText" class="teacher-textarea" readonly aria-label="교사용 세트 JSON"></textarea>
             </label>
-            <button id="refreshExportButton" class="action-btn secondary-btn" type="button">내보내기 갱신</button>
+            <div class="teacher-list-actions">
+              <button id="refreshExportButton" class="action-btn secondary-btn" type="button">내보내기 갱신</button>
+              <button id="copyExportButton" class="action-btn secondary-btn" type="button">JSON 복사</button>
+            </div>
 
             <h3>세트 가져오기</h3>
             <label>
@@ -2037,6 +2056,7 @@
       teacherSetList: document.querySelector("#teacherSetList"),
       exportCustomSetsText: document.querySelector("#exportCustomSetsText"),
       refreshExportButton: document.querySelector("#refreshExportButton"),
+      copyExportButton: document.querySelector("#copyExportButton"),
       importCustomSetsText: document.querySelector("#importCustomSetsText"),
       importCustomSetsButton: document.querySelector("#importCustomSetsButton"),
       subjectFilterButtons: document.querySelectorAll(".subject-chip"),
@@ -2547,8 +2567,12 @@
       els.teacherSetTitle.value = "";
       els.teacherSetSubject.value = "";
       els.teacherSetGuide.value = "";
+      const previousMessage = customPanelMessage;
       teacherSetDraftPairCount = 3;
       buildPairRows();
+      if (previousMessage) {
+        setTeacherPanelMessage(previousMessage);
+      }
     }
 
     function removeSelectedCustomSet(setId) {
@@ -2598,7 +2622,7 @@
       renderSetPicker();
       applyCustomSetListRefresh();
       resetCurrentSet();
-      setTeacherPanelMessage(`${normalized.value.title} 세트를 저장했어요.`);
+      setTeacherPanelMessage(`${normalized.value.title} 세트를 저장했어요. 방금 만든 세트로 이동했어요.`);
       clearDraftInputs();
     }
 
@@ -2940,8 +2964,8 @@
         if (!causeNumber || !effectNumber) continue;
         const chip = document.createElement("span");
         chip.className = "pair-chip";
-        chip.textContent = `${causeNumber}→${effectNumber}`;
-        chip.setAttribute("aria-label", `원인 ${causeNumber}번, 결과 ${effectNumber}번 연결`);
+        chip.textContent = `원인 ${causeNumber} → 결과 ${effectNumber}`;
+        chip.setAttribute("aria-label", `원인 ${causeNumber}번에서 결과 ${effectNumber}번으로 연결됨`);
         chips.push(chip);
       }
 
@@ -3463,6 +3487,39 @@
       }
     }
 
+    function copyExportText() {
+      if (!els.exportCustomSetsText) return;
+
+      refreshExportText();
+      const exportPayload = toTrimmedText(els.exportCustomSetsText.value);
+      const fallbackCopy = () => {
+        if (!els.exportCustomSetsText.value) {
+          showToast("내보낼 JSON이 비어 있어요. 잠시 후 다시 시도해 주세요.", 1700);
+          return;
+        }
+        els.exportCustomSetsText.select();
+        els.exportCustomSetsText.setSelectionRange(0, els.exportCustomSetsText.value.length);
+        showToast("복사 권한이 제한돼요. JSON 텍스트를 길게 눌러 직접 복사해 주세요.", 2200);
+      };
+
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        fallbackCopy();
+        return;
+      }
+
+      try {
+        navigator.clipboard.writeText(exportPayload)
+          .then(() => {
+            showToast("JSON을 복사했어요.", 1300);
+          })
+          .catch(() => {
+            fallbackCopy();
+          });
+      } catch {
+        fallbackCopy();
+      }
+    }
+
     function launchConfetti() {
       const colors = ["#ff745f", "#f5b51f", "#22a35a", "#2388db", "#a855f7"];
       for (let index = 0; index < 86; index += 1) {
@@ -3493,6 +3550,29 @@
 
     function normalizeDifficultyValue(value) {
       return value === "easy" || value === "hard" ? value : "normal";
+    }
+
+    function hasActiveGameWork() {
+      return state.connections.size > 0 || !!state.selectedCauseId;
+    }
+
+    function requestControlChangeWithWorkCheck(actionLabel, onApply, onRestore) {
+      if (!hasActiveGameWork()) {
+        onApply();
+        return true;
+      }
+
+      const confirmed = window.confirm(`${actionLabel}를 바꾸면 현재 이어진 연결이 초기화돼요. 계속 진행할까요?`);
+      if (!confirmed) {
+        if (typeof onRestore === "function") {
+          onRestore();
+        }
+        return false;
+      }
+
+      onApply();
+      showToast(`현재 연결을 초기화하고 ${actionLabel}를 변경했어요.`, 1500);
+      return true;
     }
 
     function setupContextFromControls() {
@@ -3690,8 +3770,19 @@
       removeSelectedCustomSet(deleteButton.dataset.setId);
     });
     els.setPicker.addEventListener("change", (event) => {
-      state.setIndex = Number(event.target.value);
-      resetCurrentSet();
+      const nextSetIndex = Number(event.target.value);
+      const previousSetIndex = state.setIndex;
+      const changed = requestControlChangeWithWorkCheck("문제 세트", () => {
+        state.setIndex = nextSetIndex;
+        resetCurrentSet();
+      }, () => {
+        state.setIndex = previousSetIndex;
+        event.target.value = String(previousSetIndex);
+      });
+
+      if (!changed) {
+        return;
+      }
     });
 
     if (els.subjectFilterButtons) {
@@ -3699,16 +3790,37 @@
         button.addEventListener("click", () => {
           const nextFilter = button.dataset.subjectFilter === "all" ? SUBJECT_FILTER_ALL : button.dataset.subjectFilter;
           if (state.subjectFilter === nextFilter) return;
-          state.subjectFilter = nextFilter;
-          setupContextFromControls();
+          const previousFilter = state.subjectFilter;
+          const changed = requestControlChangeWithWorkCheck("과목 필터", () => {
+            state.subjectFilter = nextFilter;
+            setupContextFromControls();
+          }, () => {
+            state.subjectFilter = previousFilter;
+            updateSubjectChips();
+          });
+
+          if (!changed) {
+            return;
+          }
         });
       });
     }
 
     if (els.difficultySelect) {
-      els.difficultySelect.addEventListener("change", () => {
-        state.difficulty = normalizeDifficultyValue(els.difficultySelect.value);
-        setupContextFromControls();
+      els.difficultySelect.addEventListener("change", (event) => {
+        const nextDifficulty = normalizeDifficultyValue(event.target.value);
+        const previousDifficulty = state.difficulty;
+        const changed = requestControlChangeWithWorkCheck("난이도", () => {
+          state.difficulty = nextDifficulty;
+          setupContextFromControls();
+        }, () => {
+          state.difficulty = previousDifficulty;
+          event.target.value = previousDifficulty;
+        });
+
+        if (!changed) {
+          return;
+        }
       });
     }
 
@@ -3763,6 +3875,9 @@
       showToast(`힌트: ${getSelectedHint()}`, 2200);
     });
     els.copyReportButton.addEventListener("click", copyReportText);
+    if (els.copyExportButton) {
+      els.copyExportButton.addEventListener("click", copyExportText);
+    }
 
     initializeTeacherPanel();
     if (els.teacherPanel) {
